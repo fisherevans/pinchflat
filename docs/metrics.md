@@ -30,22 +30,22 @@ Metrics are pushed to `api.{site}/api/v2/series`, events to `/api/v1/events`, an
 All names are prefixed `pinchflat.`. Counters are summed per flush window; gauges report the
 latest value (including `0`).
 
-| Metric                  | Type  | Tags                  | Meaning                                              |
-| ----------------------- | ----- | --------------------- | ---------------------------------------------------- |
-| `download.completed`    | count | `source_id`           | A media item finished downloading.                   |
-| `download.recovered`    | count | `source_id`           | Downloaded despite a recoverable error.              |
-| `download.failed`       | count | `source_id`, `reason` | A download failed. `reason` is the classified cause. |
-| `download.bytes`        | count | `source_id`           | Bytes written. GB downloaded = `sum / 1e9`.          |
-| `jobs.executing`        | gauge | `queue`               | Currently-executing jobs per queue (concurrency).    |
-| `job.completed`         | count | `queue`, `worker`     | Oban job finished OK.                                |
-| `job.failed`            | count | `queue`, `worker`, `attempt` | Oban job raised. See below.                   |
-| `job.duration_ms.sum`   | count | `queue`, `worker`     | Summed job duration. Avg = `sum / job.completed`.    |
-| `index.new_items`       | count | `source_id`           | New media found by a slow/fast index run.            |
-| `retention.culled`      | count | `pass`                | Items deleted by retention (`retention`/`cutoff`).   |
-| `retention.evicted`     | count | `pass`, `source_id`   | Items deleted by a count/size budget (`budget`).     |
-| `retention.bytes_freed` | count | `pass`[, `source_id`] | Bytes freed by a retention pass.                     |
-| `ytdlp.update.success`  | count | -                     | yt-dlp self-update succeeded.                        |
-| `ytdlp.update.failed`   | count | -                     | yt-dlp self-update failed.                           |
+| Metric                  | Type  | Tags                         | Meaning                                              |
+| ----------------------- | ----- | ---------------------------- | ---------------------------------------------------- |
+| `download.completed`    | count | `source_id`                  | A media item finished downloading.                   |
+| `download.recovered`    | count | `source_id`                  | Downloaded despite a recoverable error.              |
+| `download.failed`       | count | `source_id`, `reason`        | A download failed. `reason` is the classified cause. |
+| `download.bytes`        | count | `source_id`                  | Bytes written. GB downloaded = `sum / 1e9`.          |
+| `jobs.executing`        | gauge | `queue`                      | Currently-executing jobs per queue (concurrency).    |
+| `job.completed`         | count | `queue`, `worker`            | Oban job finished OK.                                |
+| `job.failed`            | count | `queue`, `worker`, `attempt` | Oban job raised. See below.                          |
+| `job.duration_ms.sum`   | count | `queue`, `worker`            | Summed job duration. Avg = `sum / job.completed`.    |
+| `index.new_items`       | count | `source_id`                  | New media found by a slow/fast index run.            |
+| `retention.culled`      | count | `pass`                       | Items deleted by retention (`retention`/`cutoff`).   |
+| `retention.evicted`     | count | `pass`, `source_id`          | Items deleted by a count/size budget (`budget`).     |
+| `retention.bytes_freed` | count | `pass`[, `source_id`]        | Bytes freed by a retention pass.                     |
+| `ytdlp.update.success`  | count | -                            | yt-dlp self-update succeeded.                        |
+| `ytdlp.update.failed`   | count | -                            | yt-dlp self-update failed.                           |
 
 `job.failed{attempt}` is `first` or `retry`. Oban emits its exception event once per
 attempt, so an unfiltered count of `job.failed` counts retries, not failing jobs - one

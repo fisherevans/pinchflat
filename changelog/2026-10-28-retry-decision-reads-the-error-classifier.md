@@ -2,7 +2,7 @@
 
 **Date:** 2026-10-28
 **Type:** fix
-**Version:** v2026.1028.0
+**Version:** v2026.1028.1
 **Author:** claude-code
 
 ## What changed
@@ -32,12 +32,16 @@ every such failure has also been tagged `download.failed{reason:other}` instead 
 `unavailable`. One list, consulted by both, is the only arrangement where that cannot recur.
 
 The `attempt` tag is the other half, and it matters more than the string fix. Counting Oban
-exception events counts *attempts*, so one dead video can emit twenty of them - which is how
+exception events counts _attempts_, so one dead video can emit twenty of them - which is how
 a benign item breaches a threshold meant to catch systemic breakage. The threshold has been
 moved three times (`>2` -> `>15` -> `>75` -> `>10`) chasing that amplification and no value
 could have held, because the number was never the variable. Scoped to `attempt:first`, the
 alert counts distinct failing jobs: the next unrecognised wording costs wasted retries, not
 a page.
+
+v2026.1028.0 carried the same code but was tagged with two markdown files prettier rejects,
+so its CI run is red; v2026.1028.1 is that formatting plus this note, and is the tag to
+deploy. `mix check` locally does not reach prettier without `yarn install` first.
 
 ## Context / alternatives
 
