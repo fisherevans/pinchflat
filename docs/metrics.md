@@ -38,7 +38,7 @@ latest value (including `0`).
 | `download.bytes`        | count | `source_id`           | Bytes written. GB downloaded = `sum / 1e9`.          |
 | `jobs.executing`        | gauge | `queue`               | Currently-executing jobs per queue (concurrency).    |
 | `job.completed`         | count | `queue`, `worker`     | Oban job finished OK.                                |
-| `job.failed`            | count | `queue`, `worker`     | Oban job raised.                                     |
+| `job.failed`            | count | `queue`, `worker`, `attempt` | Oban job raised. See below.                   |
 | `job.duration_ms.sum`   | count | `queue`, `worker`     | Summed job duration. Avg = `sum / job.completed`.    |
 | `index.new_items`       | count | `source_id`           | New media found by a slow/fast index run.            |
 | `retention.culled`      | count | `pass`                | Items deleted by retention (`retention`/`cutoff`).   |
@@ -46,6 +46,12 @@ latest value (including `0`).
 | `retention.bytes_freed` | count | `pass`[, `source_id`] | Bytes freed by a retention pass.                     |
 | `ytdlp.update.success`  | count | -                     | yt-dlp self-update succeeded.                        |
 | `ytdlp.update.failed`   | count | -                     | yt-dlp self-update failed.                           |
+
+`job.failed{attempt}` is `first` or `retry`. Oban emits its exception event once per
+attempt, so an unfiltered count of `job.failed` counts retries, not failing jobs - one
+permanently-failing item on a worker with `max_attempts: 20` can produce twenty events on
+its own. **Alert on `attempt:first`** to count distinct failing jobs; read the untagged
+series to see how hard they are being retried.
 
 `download.failed{reason}` is one of: `auth_needed` (bot/sign-in/age check - usually fix with
 fresh cookies), `members_only`, `unavailable` (private/removed/geo-blocked), `rate_limited`

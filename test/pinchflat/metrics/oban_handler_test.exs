@@ -26,7 +26,9 @@ defmodule Pinchflat.Metrics.ObanHandlerTest do
     :ok
   end
 
-  defp job, do: %Oban.Job{queue: "media_fetching", worker: "Pinchflat.Downloading.MediaDownloadWorker"}
+  defp job(attempt \\ 1),
+    do: %Oban.Job{queue: "media_fetching", worker: "Pinchflat.Downloading.MediaDownloadWorker", attempt: attempt}
+
   defp measurements, do: %{duration: System.convert_time_unit(250, :millisecond, :native)}
 
   test "a job stop emits job.completed + duration tagged by queue/worker" do
@@ -46,7 +48,7 @@ defmodule Pinchflat.Metrics.ObanHandlerTest do
     assert duration.value == 250
   end
 
-  test "a job exception emits job.failed" do
+  test "a job exception emits job.failed tagged attempt:first on the first attempt" do
     parent = self()
     expect(MetricsBackendMock, :ship_series, fn points -> send(parent, {:series, points}) && :ok end)
 
@@ -54,6 +56,40 @@ defmodule Pinchflat.Metrics.ObanHandlerTest do
     Buffer.flush()
 
     assert_receive {:series, points}
-    assert Enum.find(points, &(&1.name == "job.failed")).value == 1
+    failed = Enum.find(points, &(&1.name == "job.failed"))
+
+    assert failed.value == 1
+    assert "attempt:first" in failed.tags
+  end
+
+  test "a retry exception is tagged attempt:retry so an alert can exclude it" do
+    # The whole point of the tag: one dead video on max_attempts=20 must not be able to
+    # breach a threshold meant for systemic breakage. See nottingham-cloud#916.
+    parent = self()
+    expect(MetricsBackendMock, :ship_series, fn points -> send(parent, {:series, points}) && :ok end)
+
+    ObanHandler.handle_event([:oban, :job, :exception], measurements(), %{job: job(7)}, nil)
+    Buffer.flush()
+
+    assert_receive {:series, points}
+    failed = Enum.find(points, &(&1.name == "job.failed"))
+
+    assert "attempt:retry" in failed.tags
+    refute "attempt:first" in failed.tags
+  end
+
+  test "the duration series is not split by attempt" do
+    # `sum / job.completed` is the documented way to get an average duration, so the
+    # duration counter must keep the same tag set on success and on failure.
+    parent = self()
+    expect(MetricsBackendMock, :ship_series, fn points -> send(parent, {:series, points}) && :ok end)
+
+    ObanHandler.handle_event([:oban, :job, :exception], measurements(), %{job: job(3)}, nil)
+    Buffer.flush()
+
+    assert_receive {:series, points}
+    duration = Enum.find(points, &(&1.name == "job.duration_ms.sum"))
+
+    assert duration.tags == ["queue:media_fetching", "worker:Pinchflat.Downloading.MediaDownloadWorker"]
   end
 end
