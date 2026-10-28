@@ -153,6 +153,40 @@ defmodule Pinchflat.Downloading.MediaDownloadWorkerTest do
       end)
     end
 
+    test "does not set the job to retryable when youtube says the video is unavailable", %{
+      media_item: media_item
+    } do
+      # Regression: the THIRD wording YouTube has used for the same dead video, and the one
+      # that paged on 2026-10-28 after a single item burned 11 of its 20 attempts. It
+      # contains neither "Video unavailable" nor "This video is not available", which is why
+      # the retry decision now defers to ErrorClassifier instead of a local literal list.
+      # See fisherevans/nottingham-cloud#916.
+      expect(YtDlpRunnerMock, :run, 2, fn
+        _url, :get_downloadable_status, _opts, _ot, _addl -> {:ok, "{}"}
+        _url, :download, _opts, _ot, _addl -> {:error, "ERROR: [youtube] HzzVB34uWek: This video is unavailable", 1}
+      end)
+
+      Oban.Testing.with_testing_mode(:inline, fn ->
+        {:ok, job} = Oban.insert(MediaDownloadWorker.new(%{id: media_item.id, quality_upgrade?: true}))
+
+        assert job.state == "completed"
+      end)
+    end
+
+    test "still retries when youtube rate-limits the download", %{media_item: media_item} do
+      # The other half of the classifier mapping: a 429 is about us, not about the video, so
+      # Oban's backoff is the right response and the job must stay retryable.
+      expect(YtDlpRunnerMock, :run, 2, fn
+        _url, :get_downloadable_status, _opts, _ot, _addl ->
+          {:ok, "{}"}
+
+        _url, :download, _opts, _ot, _addl ->
+          {:error, "ERROR: unable to download: HTTP Error 429: Too Many Requests", 1}
+      end)
+
+      assert {:error, :download_failed} = perform_job(MediaDownloadWorker, %{id: media_item.id})
+    end
+
     test "does not set the job to retryable if youtube thinks you're a bot", %{media_item: media_item} do
       expect(YtDlpRunnerMock, :run, 2, fn
         _url, :get_downloadable_status, _opts, _ot, _addl -> {:ok, "{}"}

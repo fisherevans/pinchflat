@@ -9,11 +9,15 @@ defmodule Pinchflat.Downloading.MediaDownloadWorker do
 
   require Logger
 
+  # See `action_on_error/1` for why these three stop the retry ladder and the others do not.
+  @non_retryable_reasons [:auth_needed, :members_only, :unavailable]
+
   alias __MODULE__
   alias Pinchflat.Tasks
   alias Pinchflat.Repo
   alias Pinchflat.Media
   alias Pinchflat.Metrics
+  alias Pinchflat.Metrics.ErrorClassifier
   alias Pinchflat.Media.FileSyncing
   alias Pinchflat.Downloading.MediaDownloader
   alias Pinchflat.Organizing.MediaOrganizer
@@ -144,24 +148,29 @@ defmodule Pinchflat.Downloading.MediaDownloadWorker do
   defp get_redownloaded_at(true), do: DateTime.utc_now()
   defp get_redownloaded_at(_), do: nil
 
+  # yt-dlp reports why a video is undownloadable in prose, and YouTube rewords that prose
+  # without notice. Three wordings for the same dead video have shipped since August 2026 -
+  # "Video unavailable", "This video is not available", "This video is unavailable" - and
+  # each time this worker's private literal list missed the newest one, the item burned its
+  # full max_attempts=20 ladder, emitted one `job.failed` metric event per attempt, and
+  # paged a severity:high monitor over a single dead video
+  # (nottingham-cloud#232, nottingham-cloud#916).
+  #
+  # So the retry decision defers to ErrorClassifier, which already buckets these strings by
+  # cause, matches case-insensitively, and is what the metrics path tags `download.failed`
+  # with. One list instead of two that drift: the classifier has carried
+  # "this video is unavailable" since it was written, and the copy here never gained it.
+  #
+  # Which reasons are terminal follows from the cost asymmetry. A wrongly-terminal error is
+  # just re-attempted at the next indexing pass; a wrongly-retryable one costs twenty
+  # yt-dlp invocations and an alert. So anything the classifier can name as a property of
+  # the video (gone, members-only, needs an account) stops here, while `:rate_limited`,
+  # `:forbidden` and the unclassified `:other` keep retrying - backoff is the right answer
+  # to a 429, and `:other` is where a genuine transient fault lands.
   defp action_on_error(message) do
     # This will attempt re-download at the next indexing, but it won't be retried
     # immediately as part of job failure logic
-    non_retryable_errors = [
-      "Video unavailable",
-      # YouTube returns this wording for permanently-dead videos and it does NOT
-      # contain "Video unavailable", so without this entry every dead video burns
-      # its full max_attempts retry ladder. It used to also return the
-      # "Playback ... disabled by the video owner" wording (which does match the
-      # entry above) often enough to terminate most jobs early; that stopped on
-      # 2026-09-02 and the benign failure floor jumped ~6x overnight.
-      # See fisherevans/nottingham-cloud#232.
-      "This video is not available",
-      "Sign in to confirm",
-      "This video is available to this channel's members"
-    ]
-
-    if String.contains?(to_string(message), non_retryable_errors) do
+    if ErrorClassifier.classify(message) in @non_retryable_reasons do
       Logger.error("yt-dlp download will not be retried: #{inspect(message)}")
 
       {:ok, :non_retry}
