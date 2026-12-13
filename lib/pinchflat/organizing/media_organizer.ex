@@ -7,6 +7,12 @@ defmodule Pinchflat.Organizing.MediaOrganizer do
   files, rewrites the mp4's embedded tags and the `.nfo`, and updates the DB - all in
   one pass.
 
+  The thumbnail and `.info.json` sidecars follow the media file: they are renamed to
+  `<media stem>-thumb.<ext>` and `<media stem>.info.json`, the names Jellyfin reads
+  episode art from. An item whose media is already in place but whose sidecars still
+  carry an old name (organized before sidecars followed) is planned for the sidecars
+  alone, so the next organize run repairs it.
+
   Idempotent: an item already at its desired path is left alone (unless `force: true`,
   used by the reprocess action to re-apply rule changes that don't move the file, e.g.
   a plot edit or an embedded-tag refresh).
@@ -105,7 +111,25 @@ defmodule Pinchflat.Organizing.MediaOrganizer do
         plan_with_move(media_item, current, desired)
 
       force ->
-        %{media_item: media_item, move?: false, media: current, nfo: nfo_path(current), subs: existing_subs(media_item)}
+        %{
+          media_item: media_item,
+          move?: false,
+          media: current,
+          nfo: nfo_path(current),
+          subs: existing_subs(media_item),
+          sidecars: sidecar_moves(media_item, current)
+        }
+
+      sidecar_moves(media_item, current) != [] ->
+        %{
+          media_item: media_item,
+          move?: false,
+          sidecars_only?: true,
+          media: current,
+          nfo: media_item.nfo_filepath,
+          subs: existing_subs(media_item),
+          sidecars: sidecar_moves(media_item, current)
+        }
 
       true ->
         nil
@@ -132,8 +156,31 @@ defmodule Pinchflat.Organizing.MediaOrganizer do
       media_tmp: current <> ".organizing",
       nfo: nfo_path(desired),
       nfo_current: media_item.nfo_filepath,
-      subs: subs
+      subs: subs,
+      sidecars: sidecar_moves(media_item, desired)
     }
+  end
+
+  # Thumbnail and info.json, renamed to sit beside the media file under its stem. Only
+  # sidecars that exist on disk and are misnamed are moved.
+  defp sidecar_moves(media_item, media_path) do
+    stem = Path.rootname(media_path)
+
+    [
+      {:thumbnail_filepath, media_item.thumbnail_filepath, fn p -> stem <> "-thumb" <> Path.extname(p) end},
+      {:metadata_filepath, media_item.metadata_filepath, fn _ -> stem <> ".info.json" end}
+    ]
+    |> Enum.flat_map(fn
+      {_field, nil, _} ->
+        []
+
+      {field, current, desired_fun} ->
+        desired = desired_fun.(current)
+
+        if same_path?(current, desired) or not File.exists?(current),
+          do: [],
+          else: [%{field: field, current: current, desired: desired, tmp: current <> ".organizing"}]
+    end)
   end
 
   # --- two-phase execution ---
@@ -143,10 +190,28 @@ defmodule Pinchflat.Organizing.MediaOrganizer do
   defp vacate(%{move?: true} = plan) do
     if File.exists?(plan.media_current), do: File.rename(plan.media_current, plan.media_tmp)
     Enum.each(plan.subs, fn s -> if File.exists?(s.current), do: File.rename(s.current, s.tmp) end)
+    vacate_sidecars(plan)
+  end
+
+  defp vacate(plan), do: vacate_sidecars(plan)
+
+  defp vacate_sidecars(plan) do
+    Enum.each(Map.get(plan, :sidecars, []), fn s -> File.rename(s.current, s.tmp) end)
     plan
   end
 
-  defp vacate(plan), do: plan
+  defp place_sidecars(plan) do
+    Enum.each(Map.get(plan, :sidecars, []), fn s ->
+      if File.exists?(s.tmp) do
+        move_file(s.tmp, s.desired)
+        # A season-strategy change leaves the old season folder holding only sidecars;
+        # drop it once they have moved out (rmdir refuses a non-empty directory).
+        File.rmdir(Path.dirname(s.current))
+      end
+    end)
+
+    Map.new(Map.get(plan, :sidecars, []), fn s -> {s.field, s.desired} end)
+  end
 
   # Phase 2: place media + subs at their final names, retag the mp4, rewrite the .nfo,
   # and persist the new paths.
@@ -162,6 +227,13 @@ defmodule Pinchflat.Organizing.MediaOrganizer do
     end
 
     finalize(plan)
+  end
+
+  # Media already in place, only the thumbnail / info.json were misnamed: no retag, no nfo
+  # rewrite, just the renames and their paths.
+  defp place(%{sidecars_only?: true} = plan) do
+    {:ok, _} = Media.update_media_item(plan.media_item, place_sidecars(plan))
+    plan
   end
 
   defp place(plan), do: finalize(plan)
@@ -195,7 +267,9 @@ defmodule Pinchflat.Organizing.MediaOrganizer do
 
     subtitle_filepaths = Enum.map(plan.subs, fn s -> [s.lang, s[:desired] || s.current] end)
 
-    attrs = %{media_filepath: plan.media, nfo_filepath: plan.nfo, subtitle_filepaths: subtitle_filepaths}
+    attrs =
+      %{media_filepath: plan.media, nfo_filepath: plan.nfo, subtitle_filepaths: subtitle_filepaths}
+      |> Map.merge(place_sidecars(plan))
     attrs = if retagged?, do: Map.put(attrs, :mp4_tags_hash, hash), else: attrs
 
     {:ok, _} = Media.update_media_item(media_item, attrs)

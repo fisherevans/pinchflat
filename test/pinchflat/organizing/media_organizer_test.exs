@@ -133,6 +133,58 @@ defmodule Pinchflat.Organizing.MediaOrganizerTest do
     end
   end
 
+  describe "organize_media_item/2 - thumbnail and info.json sidecars" do
+    test "the thumbnail and info.json follow the media file to its new stem" do
+      expect(Mp4TaggerRunnerMock, :write_tags, fn path, _tags -> {:ok, path} end)
+
+      profile = media_profile_fixture(%{season_strategy: :single_season})
+      source = clean_source(%{media_profile_id: profile.id})
+      dir = show_dir()
+      current = Path.join(dir, "s2023e092599 - Some Title.mp4")
+      thumb = touch(Path.join(dir, "s2023e092599 - Some Title-thumb.jpg"))
+      info = touch(Path.join(dir, "s2023e092599 - Some Title.info.json"))
+
+      media_item =
+        item(source, current, %{
+          title: "Some Title",
+          original_title: "Some Title | Danny Go!",
+          thumbnail_filepath: thumb,
+          metadata_filepath: info
+        })
+
+      MediaOrganizer.organize_media_item(media_item)
+
+      new_thumb = Path.join(dir, "s01e23092599 - Some Title-thumb.jpg")
+      new_info = Path.join(dir, "s01e23092599 - Some Title.info.json")
+      assert File.exists?(new_thumb)
+      assert File.exists?(new_info)
+      refute File.exists?(thumb)
+
+      reloaded = Repo.get!(MediaItem, media_item.id)
+      assert reloaded.thumbnail_filepath == new_thumb
+      assert reloaded.metadata_filepath == new_info
+    end
+
+    test "repairs sidecars left under an old name when the media is already in place" do
+      profile = media_profile_fixture(%{season_strategy: :single_season})
+      source = clean_source(%{media_profile_id: profile.id})
+      dir = show_dir()
+      media = Path.join(dir, "s01e23092599 - Some Title.mp4")
+      thumb = touch(Path.join([dir, "Season 2023", "s2023e092599 - Some Title-thumb.jpg"]))
+
+      media_item =
+        item(source, media, %{title: "Some Title", original_title: "Some Title | Danny Go!", thumbnail_filepath: thumb})
+
+      assert :ok = MediaOrganizer.organize_media_item(media_item)
+
+      new_thumb = Path.join(dir, "s01e23092599 - Some Title-thumb.jpg")
+      assert File.exists?(new_thumb)
+      refute File.exists?(Path.join(dir, "Season 2023"))
+      assert Repo.get!(MediaItem, media_item.id).thumbnail_filepath == new_thumb
+      assert :skip = MediaOrganizer.organize_media_item(Repo.get!(MediaItem, media_item.id))
+    end
+  end
+
   describe "organize_source/2" do
     test "does nothing for a source that hasn't opted in" do
       source = source_fixture(%{title_clean_chain: %{"steps" => []}})
