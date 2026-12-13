@@ -270,6 +270,7 @@ defmodule Pinchflat.Organizing.MediaOrganizer do
     attrs =
       %{media_filepath: plan.media, nfo_filepath: plan.nfo, subtitle_filepaths: subtitle_filepaths}
       |> Map.merge(place_sidecars(plan))
+
     attrs = if retagged?, do: Map.put(attrs, :mp4_tags_hash, hash), else: attrs
 
     {:ok, _} = Media.update_media_item(media_item, attrs)
